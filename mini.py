@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QWidget, QFrame, QHBoxLayout, QLineE
 from appearance import button, icon
 from frames import Border, GOLD, PRESETS
 from mini_style import StyleDialog
+from switcher import BookSwitcher
 
 
 class Handle(QWidget):
@@ -57,6 +58,7 @@ class MiniMode(QObject):
         first=PRESETS['白纸细金'] if win.lib.prefs['paper']==0 and not win.lib.prefs['image'] else GOLD
         self.style_data={**GOLD,**win.lib.data.get('mini_style',first)}
         self.border=Border(win)
+        self.switcher=BookSwitcher(self)
         self.bar=QFrame(win)
         self.bar.hide()
         self.bar.setObjectName('miniBar')
@@ -72,6 +74,7 @@ class MiniMode(QObject):
         h.setContentsMargins(5,4,5,4)
         h.setSpacing(1)
         self.restore=button(' 复原','restore','恢复原来的窗口  Esc / Tab / F8',self.leave,height=30)
+        self.books=button(' 换书','book','小窗换书  Ctrl+B',self.toggle_books,height=30)
         self.style=button('','font','排版与背景  A',self.settings,height=30)
         self.customize=button(' 外观','palette','小窗外观  Ctrl+Shift+M',self.edit_style,height=30)
         self.pin=button('','pin','保持窗口置顶',self.pin_window,height=30)
@@ -89,6 +92,7 @@ class MiniMode(QObject):
         self.minimize=button('','minus','最小化',win.showMinimized,height=30)
         self.close=button('','close','保存进度并关闭阅读器',win.close,style='exitMini',height=30)
         h.addWidget(self.restore)
+        h.addWidget(self.books)
         h.addWidget(self.style)
         h.addWidget(self.customize)
         h.addWidget(self.pin)
@@ -116,6 +120,10 @@ class MiniMode(QObject):
         kind=e.type()
         if self.view and obj is w and kind in (QEvent.Resize,QEvent.DevicePixelRatioChange):
             self.arrange()
+        if self.view and not self.switcher.isHidden() and kind==QEvent.MouseButtonPress:
+            if isinstance(obj,QWidget) and obj.window() is w and not self.switcher.geometry().contains(w.mapFromGlobal(e.globalPosition().toPoint())):
+                self.switcher.dismiss()
+                return True
         if kind not in (QEvent.KeyPress,QEvent.ShortcutOverride):
             return False
         if not isinstance(obj,QWidget) or obj.window() is not w or not w.current:
@@ -129,15 +137,22 @@ class MiniMode(QObject):
             return False
         e.accept()
         if kind==QEvent.KeyPress and not e.isAutoRepeat():
-            self.toggle()
+            if key==Qt.Key_Escape and not self.switcher.isHidden():
+                self.switcher.dismiss()
+            else:
+                self.toggle()
         return True
 
     def arrange(self):
         w,h=self.win.width(),self.win.height()
         self.border.fit(self.style_data)
-        b=min(370,w-16)
-        self.customize.setText(' 外观' if w>=326 else '')
-        self.customize.setFixedWidth(66 if w>=326 else 32)
+        b=min(420,w-16)
+        self.restore.setText(' 复原' if w>=312 else '')
+        self.restore.setFixedWidth(64 if w>=312 else 30)
+        self.books.setText(' 换书' if w>=345 else '')
+        self.books.setFixedWidth(64 if w>=345 else 30)
+        self.customize.setText(' 外观' if w>=380 else '')
+        self.customize.setFixedWidth(64 if w>=380 else 30)
         self.bar.setGeometry((w-b)//2,7,b,40)
         c=max(8,int(self.style_data['radius']*.40)+3)
         for handle,rect in zip(self.edges,[
@@ -146,6 +161,46 @@ class MiniMode(QObject):
             handle.setGeometry(*rect)
             handle.raise_()
         self.bar.raise_()
+        if not self.switcher.isHidden():
+            self.switcher.arrange()
+
+    def toggle_books(self):
+        if self.switcher.isHidden():
+            self.switcher.display()
+        else:
+            self.switcher.dismiss()
+
+    def bind_reader(self,v):
+        self.view=v
+        v.hide_find()
+        v.top.hide()
+        v.bottom.hide()
+        v.txt.mini_style=self.style_data
+        if v.page:
+            v.page.mini_style=self.style_data
+
+    def unbind_reader(self):
+        v=self.view
+        self.view=None
+        v.txt.mini_style=None
+        if v.page:
+            v.page.mini_style=None
+            v.page.update()
+        v.top.show()
+        v.bottom.show()
+
+    def change_book(self,v):
+        self.switcher.hide()
+        self.bar.hide()
+        self.view.status()
+        self.win.lib.save()
+        if v is not self.view:
+            self.unbind_reader()
+            self.bind_reader(v)
+
+    def update_tools(self):
+        self.style.setIcon(icon('font' if self.view.reading_text else 'wide'))
+        self.style.setToolTip('排版与背景  A' if self.view.reading_text else '切换整页与适宽  W')
 
     def apply_style(self,values,force=False):
         before=self.style_data
@@ -182,7 +237,7 @@ class MiniMode(QObject):
             self.view.setFocus()
 
     def check_pointer(self):
-        if not self.view or self.win.isMinimized() or QApplication.activeModalWidget():
+        if not self.view or not self.switcher.isHidden() or self.win.isMinimized() or QApplication.activeModalWidget():
             self.bar.hide()
             return
         pt=QCursor.pos()
@@ -242,14 +297,10 @@ class MiniMode(QObject):
         target.setHeight(max(155,min(room.height(),target.height())))
         target.moveLeft(max(room.left(),min(target.left(),room.right()-target.width()+1)))
         target.moveTop(max(room.top(),min(target.top(),room.bottom()-target.height()+1)))
-        self.view=v
-        v.hide_find()
-        v.top.hide()
-        v.bottom.hide()
+        self.bind_reader(v)
         w.sync_tabs()
         self.pin.setChecked(False)
-        self.style.setIcon(icon('font' if v.reading_text else 'wide'))
-        self.style.setToolTip('排版与背景  A' if v.reading_text else '切换整页与适宽  W')
+        self.update_tools()
         w.hide()
         w.setWindowState(Qt.WindowNoState)
         w.setWindowFlags(self.flags | Qt.FramelessWindowHint)
@@ -275,7 +326,7 @@ class MiniMode(QObject):
             return
         w,v=self.win,self.view
         self.remember()
-        self.view=None
+        self.switcher.hide()
         self.watch.stop()
         self.delay.stop()
         self.bar.hide()
@@ -284,14 +335,9 @@ class MiniMode(QObject):
         w.hide()
         self.border.reset()
         w.setWindowOpacity(1.)
-        v.txt.mini_style=None
-        if v.page:
-            v.page.mini_style=None
-            v.page.update()
+        self.unbind_reader()
         w.setWindowFlags(self.flags)
         w.setMinimumSize(self.old_min)
-        v.top.show()
-        v.bottom.show()
         w.sync_tabs()
         w.restoreGeometry(self.saved_geometry)
         w.show()

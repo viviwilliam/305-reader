@@ -100,7 +100,7 @@ class TextView(QWidget):
         self.pg = self.anchor = 0
         self.total = 1
         self.h = self.w = 10
-        self.x = self.y = 0
+        self.x = self.y = self.edge = 0
         self.selection = None
         self.start = None
         self.setCursor(Qt.IBeamCursor)
@@ -127,6 +127,7 @@ class TextView(QWidget):
             self.y=min(max(safe,s['pady']),max(4,(self.height()-max(90,round(px*pref['line']/100)))//2))
         self.w = max(120, min(self.width()-margin*2, round(px*704/19)))
         self.x = (self.width()-self.w)//2
+        self.edge = self.x
         self.h = max(90, self.height()-2*self.y)
         self.doc.setLayoutEnabled(False)
         f = font(px, 600 if pref['bold'] else 400, pref['family'])
@@ -158,6 +159,7 @@ class TextView(QWidget):
             y += ln.y() + ln.height()*0.45
         self.pg = clamp(int(y // self.h), 0, self.total-1)
         self.anchor = pos
+        self.center_page()
         self.changed.emit()
         self.update()
 
@@ -165,9 +167,40 @@ class TextView(QWidget):
         pos = self.doc.documentLayout().hitTest(QPointF(0, self.pg*self.h + self.prefs['px']*0.7), Qt.FuzzyHit)
         return max(0, pos)
 
+    def center_page(self):
+        """Measure rendered ink once per page, excluding font side bearings and unused lines."""
+        if not self.mini_style:
+            return
+        dpr = self.devicePixelRatioF()
+        self.x = (self.width()-self.w)/2
+        self.y = (self.height()-self.h)/2
+        # Measure on a transparent surface at display resolution. Text is still
+        # painted directly on the widget, with the same transform for hit tests.
+        scale = min(dpr, (6_000_000/(self.w*self.h))**0.5)
+        size = math.ceil(self.w*scale), math.ceil(self.h*scale)
+        mask = QImage(*size, QImage.Format_RGBA8888_Premultiplied)
+        if mask.isNull():
+            return
+        mask.fill(Qt.transparent)
+        mask.setDevicePixelRatio(scale)
+        p = QPainter(mask)
+        top = self.pg*self.h
+        p.translate(0,-top)
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        ctx.clip = QRectF(0,top,self.w,self.h)
+        p.setClipRect(ctx.clip)
+        self.doc.documentLayout().draw(p,ctx)
+        p.end()
+        ink = Image.frombuffer('RGBA',size,mask.constBits(),'raw','RGBA',0,1).getbbox()
+        if ink:
+            l,t,r,b = ink
+            self.x = round((self.width()-(l+r)/scale)*dpr/2)/dpr
+            self.y = round((self.height()-(t+b)/scale)*dpr/2)/dpr
+
     def jump(self, target):
         self.pg = clamp(target, 0, self.total-1)
         self.anchor = self.first_pos()
+        self.center_page()
         self.changed.emit()
         self.update()
 
@@ -235,8 +268,8 @@ class TextView(QWidget):
     def mouseReleaseEvent(self, e):
         if e.button()==Qt.LeftButton and self.start is not None:
             self.start = None
-            if self.selection is None and (e.position().x()<self.x or e.position().x()>self.width()-self.x):
-                self.turn.emit(-1 if e.position().x()<self.x else 1)
+            if self.selection is None and (e.position().x()<self.edge or e.position().x()>self.width()-self.edge):
+                self.turn.emit(-1 if e.position().x()<self.edge else 1)
         elif e.button()==Qt.RightButton and self.selection:
             menu = QMenu(self)
             menu.addAction('复制所选文字',self.copy)

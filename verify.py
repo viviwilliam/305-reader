@@ -20,7 +20,7 @@ from frames import PRESETS
 from mini_style import StyleDialog
 from unittest.mock import patch
 from PySide6.QtTest import QTest
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor,QImage
 from PySide6.QtWidgets import QApplication,QComboBox,QSpinBox,QListWidget,QDialog
 from PySide6.QtCore import QTimer, Qt, QPointF, QPoint
 errors=[]
@@ -206,6 +206,61 @@ def run():
     w.open(txt);wait(160);v=w.current
     check('restart restores named theme',w.mini.style_data==w.lib.data['mini_presets']['我的测试搭配'] and w.mini.style_data['radius']==21)
     check('restart restores location, prefs, bookmarks', v.index==1 and v.txt.anchor==pos and v.txt.pg==4 and v.prefs['family']=='楷体' and len(v.record['marks'])==1)
+    w.lib.add([cbz,pdf])
+    v.immersive();w.resize(355,395);wait(150)
+    m=w.mini
+    m.watch.stop()
+    m.bar.hide()
+    m.pin.click();wait()
+    m.apply_style(dict(PRESETS['白纸细金'],padx=15,pady=15))
+    geometry=w.geometry()
+    saved_style=dict(m.style_data)
+    popup=m.switcher
+    def mini_ok():
+        return (w.current is m.view and w.geometry()==geometry and not w.tabs.isVisible()
+                and not w.current.top.isVisible() and not w.current.bottom.isVisible()
+                and w.windowFlags() & Qt.FramelessWindowHint and w.windowFlags() & Qt.WindowStaysOnTopHint
+                and m.style_data==saved_style and m.border.isVisible() and popup.isHidden())
+    v.prefs['family']='仿宋_GB2312'
+    v.txt.layout_text()
+    for padding in [15,23,37]:
+        m.apply_style(dict(saved_style,padx=padding,pady=padding))
+        metrics=v.txt.grab().toImage().convertToFormat(QImage.Format_RGBA8888)
+        img=Image.frombytes('RGBA',(metrics.width(),metrics.height()),bytes(metrics.constBits())).convert('L')
+        l,t,r,b=ImageChops.invert(img).getbbox()
+        check(f'balanced ink margins {padding}',abs(l+r-img.width)<=3 and abs(t+b-img.height)<=3)
+    v.prefs['family']='楷体'
+    m.apply_style(saved_style)
+    m.books.click();wait()
+    check('mini switcher opens',popup.isVisible() and popup.search.hasFocus())
+    popup.search.setText('不存在的测试书名')
+    check('no search match',popup.empty.isVisible() and not popup.list.count())
+    key(Qt.Key_Escape)
+    check('dismiss stays in mini',mini_ok())
+    key(Qt.Key_B,Qt.ControlModifier)
+    popup.search.setText('图集.cbz');wait()
+    check('filtered shelf',popup.isVisible() and popup.list.count()==1)
+    key(Qt.Key_Return);wait(150)
+    check('switch from novel to comic',mini_ok() and w.current.book.path==cbz)
+    w.current.go(2)
+    m.books.click();wait()
+    check('recent book promoted',popup.list.item(0).data(Qt.UserRole)==str(txt))
+    hit=popup.list.visualItemRect(popup.list.item(0)).center()
+    QTest.mouseClick(popup.list.viewport(),Qt.LeftButton,Qt.NoModifier,hit);wait()
+    check('click restores novel progress',mini_ok() and w.current is v and v.txt.anchor==pos and v.index==1)
+    key(Qt.Key_Tab,Qt.ControlModifier);wait(140)
+    check('Ctrl+Tab restores comic page',mini_ok() and w.current.book.path==cbz and w.current.index==2)
+    with patch('main.QFileDialog.getOpenFileNames',return_value=([str(pdf)],'')):
+        key(Qt.Key_O,Qt.ControlModifier)
+    wait(140)
+    check('Ctrl+O in place',mini_ok() and w.current.book.path==pdf)
+    w.close_active();wait()
+    check('close one tab in mini',mini_ok())
+    w.close_active();wait()
+    check('back to novel in mini',mini_ok() and w.current is v)
+    v.immersive();wait()
+    check('normal controls after several switches',v.top.isVisible() and not w.mini.view and w.size()==normal.size())
+    w.lib.books[str(cbz)].pop('index',None)
     w.close_active();wait()
     w.open(cbz);wait(140)
     v=w.current
@@ -239,8 +294,9 @@ def run():
     check('PDF restore original',not v.flow and v.page.frame)
     v.immersive();wait()
     w.next_tab();wait()
-    check('switch tabs from mini',w.current.book.path==cbz and not w.mini.view and w.tabs.isVisible())
+    check('switch tabs from mini',w.current.book.path==cbz and w.mini.view is w.current and not w.tabs.isVisible())
     w.next_tab();wait()
+    w.mini.leave();wait()
     check('return to previous tab with toolbar',w.current is v and v.top.isVisible())
     w.next_tab();wait()
     w.close_active();w.close_active();wait()

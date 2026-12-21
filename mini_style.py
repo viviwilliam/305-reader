@@ -1,7 +1,7 @@
 """Live appearance editor for the borderless reading window."""
 from pathlib import Path
-from PySide6.QtCore import Qt, QRectF, QPoint
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QBrush, QIcon, QPixmap
+from PySide6.QtCore import Qt, QRectF, QPoint, QPointF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QBrush, QIcon, QPixmap, QFontMetricsF
 from PySide6.QtWidgets import (QDialog,QFormLayout,QVBoxLayout,QHBoxLayout,QWidget,
                               QStackedWidget,QComboBox,QDoubleSpinBox,QSlider,QColorDialog,
                               QFileDialog,QMessageBox,QInputDialog,QLabel)
@@ -16,6 +16,7 @@ class Preview(QWidget):
         self.prefs=prefs
         self.paper=Paper()
         self.values=GOLD
+        self.guide=None
         self.setFixedHeight(126)
 
     def paintEvent(self,event):
@@ -34,10 +35,20 @@ class Preview(QWidget):
         ink=self.paper.paint(p,box,self.prefs,s)
         p.setPen(QColor(ink))
         p.setFont(font(18,600 if self.prefs['bold'] else 400,self.prefs['family']))
-        left=max(s['padx'],18)
-        top=min(max(s['pady'],12),35)
-        p.drawText(box.adjusted(left,top,-8,0),Qt.AlignLeft|Qt.AlignTop,'山随平野尽，江入大荒流。')
-        p.drawText(box.adjusted(left,top+32,-8,0),Qt.AlignLeft|Qt.AlignTop,'月下飞天镜，云生结海楼。')
+        if self.guide:
+            shade=QColor(177,149,94,46)
+            if self.guide=='padx':
+                for x in (box.left(),box.right()-s['padx']):
+                    p.fillRect(QRectF(x,box.top(),s['padx'],box.height()),shade)
+            else:
+                for y in (box.top(),box.bottom()-s['pady']):
+                    p.fillRect(QRectF(box.left(),y,box.width(),s['pady']),shade)
+        lines=['山随平野尽，江入大荒流。','月下飞天镜，云生结海楼。']
+        metrics=QFontMetricsF(p.font())
+        bounds=metrics.tightBoundingRect(lines[0]).united(metrics.tightBoundingRect(lines[1]).translated(0,32))
+        pos=box.center()-bounds.center()
+        for i,text in enumerate(lines):
+            p.drawText(pos+QPointF(0,i*32),text)
         p.setClipping(False)
         draw_border(p,box,s)
         p.restore()
@@ -94,6 +105,9 @@ class StyleDialog(QDialog):
         self.number(f,'圆角','radius',0,40)
         self.number(f,'左右留白','padx',6,64)
         self.number(f,'上下留白','pady',5,48)
+        for field in ('padx','pady'):
+            self.sliders[field].sliderPressed.connect(lambda field=field:self.show_margin(field))
+            self.sliders[field].sliderReleased.connect(lambda:self.show_margin(None))
         self.number(f,'窗口不透明度','alpha',55,100,unit='%')
         f=self.form()
         self.background=QComboBox()
@@ -126,6 +140,10 @@ class StyleDialog(QDialog):
         self.tab(0)
         self.load(self.values)
         self.adjustSize()
+
+    def show_margin(self,field):
+        self.preview.guide=field
+        self.preview.update()
 
     def form(self):
         page=QWidget()

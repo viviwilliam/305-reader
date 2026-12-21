@@ -74,7 +74,7 @@ class Window(QMainWindow):
         self.changing=False
         self.mini=MiniMode(self)
         for key,fn in [('Ctrl+O',self.pick),('Ctrl+W',self.close_active),('F11',self.fullscreen),('F1',self.help),
-                       ('Escape',self.escape),('Ctrl+Tab',self.next_tab),('Ctrl+B',self.home)]:
+                       ('Escape',self.escape),('Ctrl+Tab',self.next_tab),('Ctrl+B',self.bookshelf)]:
             shortcut(self,key,fn)
 
     @property
@@ -91,7 +91,8 @@ class Window(QMainWindow):
     def show_tab(self,i):
         if self.changing or i<0:
             return
-        self.mini.leave()
+        if self.mini.view:
+            self.mini.change_book(self.deck.widget(i+1))
         self.deck.setCurrentIndex(i+1)
         v=self.current
         self.sync_tabs()
@@ -100,8 +101,20 @@ class Window(QMainWindow):
             self.centralWidget().layout().activate()
             v.root.activate()
             v.activate()
+            if self.mini.view:
+                self.mini.update_tools()
+                self.mini.arrange()
+
+    def bookshelf(self):
+        if self.mini.view:
+            self.mini.toggle_books()
+        else:
+            self.home()
 
     def next_tab(self):
+        if self.mini.view and self.tabs.count()==1:
+            self.mini.toggle_books()
+            return
         if self.tabs.count():
             self.tabs.setCurrentIndex((self.tabs.currentIndex()+1)%self.tabs.count())
             if not self.current:
@@ -110,7 +123,8 @@ class Window(QMainWindow):
     def close_tab(self,i):
         if i<0 or i>=self.tabs.count():
             return
-        self.mini.leave()
+        if self.tabs.count()==1:
+            self.mini.leave()
         active=self.current
         self.changing=True
         view=self.deck.widget(i+1)
@@ -137,6 +151,8 @@ class Window(QMainWindow):
         return 'D:/books' if Path('D:/books').exists() else str(Path.home())
 
     def pick(self):
+        if self.mini.view:
+            self.mini.switcher.dismiss()
         patterns=' '.join('*'+x for x in sorted(FORMATS))
         files,_=QFileDialog.getOpenFileNames(self,'打开或添加图书',self.initial_dir(),
             f'支持的图书和漫画 ({patterns});;小说 (*.txt *.epub *.mobi *.md);;PDF (*.pdf);;漫画 (*.cbz *.zip *.jpg *.jpeg *.png *.webp)')
@@ -168,11 +184,14 @@ class Window(QMainWindow):
             self.open(files[0])
         elif files:
             n=self.lib.add(files)
-            self.home()
+            if not self.mini.view:
+                self.home()
             self.shelf.search.clear()
             self.shelf.filter(0)
             self.lib.save()
             QMessageBox.information(self,'已加入书架',f'新增 {n} 本，已跳过 {len(files)-n} 本重复图书。')
+            if self.mini.view:
+                self.mini.switcher.display()
 
     def open(self,path):
         path=os.path.abspath(path)
@@ -230,7 +249,9 @@ class Window(QMainWindow):
 
     def escape(self):
         v=self.current
-        if self.mini.view:
+        if not self.mini.switcher.isHidden():
+            self.mini.switcher.dismiss()
+        elif self.mini.view:
             self.mini.leave()
         elif v and v.findbar.isVisible():
             v.hide_find()
@@ -257,6 +278,7 @@ class Window(QMainWindow):
             'Ctrl+L 目录与书签　Ctrl+D 添加书签　Ctrl+G 跳转\n'
             'Ctrl+F 查找文字　F11 全屏\n'
             'Tab / F8 切换纯净小窗，Esc 复原。鼠标移到小窗顶部，显示复原、排版、置顶、最小化和关闭。拖动中间的点阵移窗，拖动边缘调整大小。\n\n'
+            '小窗换书　点击书本图标或按 Ctrl+B 搜索其他图书，按 Esc 收起列表。Ctrl+Tab 可在已打开的书之间切换。\n'
             '小窗外观　点击调色盘或按 Ctrl+Shift+M，设置线条、圆角、底色、图片和文字，支持保存自己的搭配。\n\n'
             '小说　按 A 调字体、字号、行距和纸张。TXT 编码在「…」中切换。\n'
             '漫画　E 增强，W 或双击切换适宽与整页，按住鼠标右键局部放大，左键拖动。Ctrl+滚轮缩放。\n'
